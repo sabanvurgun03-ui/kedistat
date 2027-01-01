@@ -171,7 +171,10 @@ if (CMD == 'backup') {
 	// Tüm sayaç verisini tek JSON olarak yazdırır (yedek dosyası)
 	let s = load();
 	delete s.last; delete s.sess;
-	for (let ip, e in s.dev) delete e.last;
+	for (let ip, e in s.dev) {
+		delete e.last;
+		for (let k in keys(e.days ?? {})) if (!n(e.days[k].rx) && !n(e.days[k].tx)) delete e.days[k];   // boş günler yer kaplamasın (rpcd çıktı sınırı 256 KB)
+	}
 	print(sprintf('%J\n', { kedistat_backup: 1, created: time(), data: s }));
 	exit(0);
 }
@@ -180,15 +183,14 @@ if (CMD == 'restorefile') {
 	// beklenen biçimde (tarih anahtarı, sayı, IP, kısa metin) alınır; gerisi atılır. Hiçbir şey çalıştırılmaz.
 	let path = ARGV[1] ?? '';
 	let st = fs.stat(path);
-	if (!st || st.type != 'file' || st.size > 2097152) { fs.unlink(path); print('geçersiz yedek dosyası (boyut)\n'); exit(1); }
+	if (!st || st.type != 'file' || st.size > 2097152) { print('geçersiz yedek dosyası (boyut)\n'); exit(1); }
 	let b = readj(path);
-	fs.unlink(path);
 	let d = (type(b) == 'object' && b.kedistat_backup == 1) ? b.data : null;
 	if (type(d) != 'object' || type(d.days) != 'object') { print('geçersiz yedek dosyası\n'); exit(1); }
 	let MAX = 1000000000000000;   // günlük üst sınır (1 PB): saçma değerleri ele
 	let num = v => { let x = n(v); return (x < 0 || x > MAX) ? 0 : x; };
 	let rt = v => ({ r: num(v?.r), t: num(v?.t) });
-	let txt = (v, m) => { let t = replace(substr('' + (v ?? ''), 0, m), /[^A-Za-z0-9 ._:@\-\u00C0-\u024F]/g, ''); return t; };
+	let txt = (v, m) => { let t = replace(substr('' + (v ?? ''), 0, m), /[[:cntrl:]<>&"'`\\]/g, ''); return t; };
 	let o = { days: {}, months: {}, dev: {}, saved: time() }, nd = 0;
 	for (let k, v in d.days) if (match(k, /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/) && nd++ < 400) o.days[k] = rt(v);
 	nd = 0;
@@ -198,14 +200,21 @@ if (CMD == 'restorefile') {
 		if (!match(ip, /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/) || nv++ >= 256 || type(e) != 'object') continue;
 		let x = { days: {} }, c = 0;
 		if (type(e.days) == 'object') for (let k, v in e.days) if (match(k, /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/) && c++ < 400) x.days[k] = { rx: num(v?.rx), tx: num(v?.tx) };
-		if (e.name) x.name = txt(e.name, 40);
+		if (e.name) x.name = txt(e.name, 64);
 		if (e.mac && match('' + e.mac, /^[0-9a-fA-F:]{11,17}$/)) x.mac = lc('' + e.mac);
 		if (e.seen) x.seen = num(e.seen);
 		if (e.active) x.active = num(e.active);
 		o.dev[ip] = x;
 	}
+	// şimdiki sayaçlar başlangıçtır: yazılmazsa cihazların modem açılışından beri birikimi bugüne bir daha eklenirdi
+	let old = load(), c = fixc(cur(), old.last), cd = readdev();
+	o.last = c; o.restored = c.t;
+	if (old.sess) o.sess = old.sess;
+	if (old.reset) o.reset = old.reset;
+	for (let ip, e in old.dev) if (e.last) { o.dev[ip] ??= { days: {}, name: e.name ?? '', mac: e.mac ?? '', seen: c.t }; o.dev[ip].last = e.last; }
+	for (let ip, v in cd) { o.dev[ip] ??= { days: {}, seen: c.t }; o.dev[ip].last = { rx: n(v.rx), tx: n(v.tx) }; }
 	fs.mkdir(RUN); writej(RAMF, o); writej(FLASHF, o);
-	print('ok\n');
+	print('ok ' + c.t + '\n');
 	exit(0);
 }
 if (CMD == 'reset') {

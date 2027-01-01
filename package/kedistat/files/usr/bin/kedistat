@@ -78,15 +78,20 @@ traffic_env() { # sayaçları ortam değişkeni olarak ver
 traffic_sample() { # [save]
 	( dev_acct_sync; traffic_env; ucode "$SHARE/traffic.uc" sample "$@" >/dev/null 2>&1 )
 }
-traffic_reset() { # tüm trafik verisini siler; o anda çalışan örnekleme eski veriyi geri yazarsa yeniden dener
-	local i r
+traffic_put() { # <reset|restored> <traffic.uc komutu...>: veriyi değiştirir; o anda çalışan örnekleme eski veriyi geri yazarsa yeniden dener
+	local i r key="$1"; shift
 	for i in 1 2 3; do
-		r=$( traffic_env; ucode "$SHARE/traffic.uc" reset 2>/dev/null )
-		case "$r" in "ok "*) ;; *) continue ;; esac
+		r=$( traffic_env; ucode "$SHARE/traffic.uc" "$@" 2>/dev/null )
+		case "$r" in "ok "*) ;; *) break ;; esac
 		sleep 1
-		grep -q "\"reset\": *${r#ok }[^0-9]" "$RUN/traffic.json" 2>/dev/null && { echo ok; return 0; }
+		grep -q "\"$key\": *${r#ok }[^0-9]" "$RUN/traffic.json" 2>/dev/null && { echo ok; return 0; }
 	done
-	echo "sıfırlanamadı"; return 1
+	echo "${r:-olmadı}"; return 1
+}
+traffic_restore_file() { # <yedek dosyası>; dosya sonunda silinir
+	local f="${1:-/tmp/kedistat-restore.json}" rc
+	traffic_put restored restorefile "$f"; rc=$?
+	rm -f "$f"; return $rc
 }
 cmd_stats() { ( traffic_env; ucode "$SHARE/traffic.uc" report ); }
 
@@ -241,9 +246,9 @@ cmd_uninstall() {
 case "$1" in
 	stats|"") cmd_stats ;;
 	sample) traffic_sample "$2" ;;
-	reset) traffic_reset ;;
+	reset) traffic_put reset reset ;;
 	save|restore|import|backup) ucode "$SHARE/traffic.uc" "$1" ;;
-	restore-file) ( traffic_env; ucode "$SHARE/traffic.uc" restorefile "${2:-/tmp/kedistat-restore.json}" ) ;;
+	restore-file) traffic_restore_file "$2" ;;
 	version) echo "KediStat $(ks_version)" ;;
 	repostats) shift; cmd_repostats "$@" ;;
 	update) shift; cmd_update "$@" ;;

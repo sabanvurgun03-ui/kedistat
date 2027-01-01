@@ -99,15 +99,20 @@ traffic_env() { # sayaçları ortam değişkeni olarak ver
 traffic_sample() { # [save]
 	( dev_acct_sync; traffic_env; ucode "$SHARE/traffic.uc" sample "$@" >/dev/null 2>&1 )
 }
-traffic_reset() { # tüm trafik verisini siler; o anda çalışan örnekleme eski veriyi geri yazarsa yeniden dener
-	local i r
+traffic_put() { # <reset|restored> <traffic.uc komutu...>: veriyi değiştirir; o anda çalışan örnekleme eski veriyi geri yazarsa yeniden dener
+	local i r key="$1"; shift
 	for i in 1 2 3; do
-		r=$( traffic_env; ucode "$SHARE/traffic.uc" reset 2>/dev/null )
-		case "$r" in "ok "*) ;; *) continue ;; esac
+		r=$( traffic_env; ucode "$SHARE/traffic.uc" "$@" 2>/dev/null )
+		case "$r" in "ok "*) ;; *) break ;; esac
 		sleep 1
-		grep -q "\"reset\": *${r#ok }[^0-9]" "$RUN/traffic.json" 2>/dev/null && { echo ok; return 0; }
+		grep -q "\"$key\": *${r#ok }[^0-9]" "$RUN/traffic.json" 2>/dev/null && { echo ok; return 0; }
 	done
-	echo "sıfırlanamadı"; return 1
+	echo "${r:-olmadı}"; return 1
+}
+traffic_restore_file() { # <yedek dosyası>; dosya sonunda silinir
+	local f="${1:-/tmp/kedistat-restore.json}" rc
+	traffic_put restored restorefile "$f"; rc=$?
+	rm -f "$f"; return $rc
 }
 cmd_stats() { ( traffic_env; ucode "$SHARE/traffic.uc" report ); }
 
@@ -262,9 +267,9 @@ cmd_uninstall() {
 case "$1" in
 	stats|"") cmd_stats ;;
 	sample) traffic_sample "$2" ;;
-	reset) traffic_reset ;;
+	reset) traffic_put reset reset ;;
 	save|restore|import|backup) ucode "$SHARE/traffic.uc" "$1" ;;
-	restore-file) ( traffic_env; ucode "$SHARE/traffic.uc" restorefile "${2:-/tmp/kedistat-restore.json}" ) ;;
+	restore-file) traffic_restore_file "$2" ;;
 	version) echo "KediStat $(ks_version)" ;;
 	repostats) shift; cmd_repostats "$@" ;;
 	update) shift; cmd_update "$@" ;;
@@ -469,7 +474,10 @@ if (CMD == 'backup') {
 	// Tüm sayaç verisini tek JSON olarak yazdırır (yedek dosyası)
 	let s = load();
 	delete s.last; delete s.sess;
-	for (let ip, e in s.dev) delete e.last;
+	for (let ip, e in s.dev) {
+		delete e.last;
+		for (let k in keys(e.days ?? {})) if (!n(e.days[k].rx) && !n(e.days[k].tx)) delete e.days[k];   // boş günler yer kaplamasın (rpcd çıktı sınırı 256 KB)
+	}
 	print(sprintf('%J\n', { kedistat_backup: 1, created: time(), data: s }));
 	exit(0);
 }
@@ -478,15 +486,14 @@ if (CMD == 'restorefile') {
 	// beklenen biçimde (tarih anahtarı, sayı, IP, kısa metin) alınır; gerisi atılır. Hiçbir şey çalıştırılmaz.
 	let path = ARGV[1] ?? '';
 	let st = fs.stat(path);
-	if (!st || st.type != 'file' || st.size > 2097152) { fs.unlink(path); print('geçersiz yedek dosyası (boyut)\n'); exit(1); }
+	if (!st || st.type != 'file' || st.size > 2097152) { print('geçersiz yedek dosyası (boyut)\n'); exit(1); }
 	let b = readj(path);
-	fs.unlink(path);
 	let d = (type(b) == 'object' && b.kedistat_backup == 1) ? b.data : null;
 	if (type(d) != 'object' || type(d.days) != 'object') { print('geçersiz yedek dosyası\n'); exit(1); }
 	let MAX = 1000000000000000;   // günlük üst sınır (1 PB): saçma değerleri ele
 	let num = v => { let x = n(v); return (x < 0 || x > MAX) ? 0 : x; };
 	let rt = v => ({ r: num(v?.r), t: num(v?.t) });
-	let txt = (v, m) => { let t = replace(substr('' + (v ?? ''), 0, m), /[^A-Za-z0-9 ._:@\-\u00C0-\u024F]/g, ''); return t; };
+	let txt = (v, m) => { let t = replace(substr('' + (v ?? ''), 0, m), /[[:cntrl:]<>&"'`\\]/g, ''); return t; };
 	let o = { days: {}, months: {}, dev: {}, saved: time() }, nd = 0;
 	for (let k, v in d.days) if (match(k, /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/) && nd++ < 400) o.days[k] = rt(v);
 	nd = 0;
@@ -496,14 +503,21 @@ if (CMD == 'restorefile') {
 		if (!match(ip, /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/) || nv++ >= 256 || type(e) != 'object') continue;
 		let x = { days: {} }, c = 0;
 		if (type(e.days) == 'object') for (let k, v in e.days) if (match(k, /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/) && c++ < 400) x.days[k] = { rx: num(v?.rx), tx: num(v?.tx) };
-		if (e.name) x.name = txt(e.name, 40);
+		if (e.name) x.name = txt(e.name, 64);
 		if (e.mac && match('' + e.mac, /^[0-9a-fA-F:]{11,17}$/)) x.mac = lc('' + e.mac);
 		if (e.seen) x.seen = num(e.seen);
 		if (e.active) x.active = num(e.active);
 		o.dev[ip] = x;
 	}
+	// şimdiki sayaçlar başlangıçtır: yazılmazsa cihazların modem açılışından beri birikimi bugüne bir daha eklenirdi
+	let old = load(), c = fixc(cur(), old.last), cd = readdev();
+	o.last = c; o.restored = c.t;
+	if (old.sess) o.sess = old.sess;
+	if (old.reset) o.reset = old.reset;
+	for (let ip, e in old.dev) if (e.last) { o.dev[ip] ??= { days: {}, name: e.name ?? '', mac: e.mac ?? '', seen: c.t }; o.dev[ip].last = e.last; }
+	for (let ip, v in cd) { o.dev[ip] ??= { days: {}, seen: c.t }; o.dev[ip].last = { rx: n(v.rx), tx: n(v.tx) }; }
 	fs.mkdir(RUN); writej(RAMF, o); writej(FLASHF, o);
-	print('ok\n');
+	print('ok ' + c.t + '\n');
 	exit(0);
 }
 if (CMD == 'reset') {
@@ -646,6 +660,7 @@ cat > /www/luci-static/resources/view/kedistat/trafik.js.new <<'KEDISTAT_EOF_4'
 'use strict';
 'require view';
 'require fs';
+'require rpc';
 'require ui';
 'require poll';
 'require dom';
@@ -665,6 +680,15 @@ function h(tag, attrs, children) {
 }
 
 const CLI = '/usr/bin/kedistat';
+/* Yedeği modeme parça parça yazar: uhttpd tek ubus isteğinde en çok 64 KB alır (uhttpd ubus.c UH_UBUS_MAX_POST_SIZE) */
+const fileWrite = rpc.declare({ object: 'file', method: 'write', params: ['path', 'data', 'append', 'mode'] });
+function writeBig(path, text) {
+	const t = text.replace(/[\u0080-\uffff]/g, c => '\\u' + ('000' + c.charCodeAt(0).toString(16)).slice(-4)), N = 24000;
+	let p = Promise.resolve();
+	for (let i = 0; i < t.length; i += N)
+		p = p.then(() => fileWrite(path, t.slice(i, i + N), i > 0, 384)).then(r => { if (typeof r === 'number' && r) throw new Error('write ' + r); });
+	return p;
+}
 function runJson(args) {
 	return fs.exec(CLI, args).then(r => { try { return JSON.parse(r.stdout || 'null'); } catch (e) { return null; } }).catch(() => null);
 }
@@ -1319,7 +1343,8 @@ return view.extend({
 			say('Yedek hazırlanıyor…', '');
 			fs.exec(CLI, ['save']).then(() => fs.exec(CLI, ['backup'])).then(r => {
 				const t = r.stdout || '';
-				if (t.indexOf('kedistat_backup') < 0) return say('Yedek alınamadı', 'ks-bad');
+				let b = null; try { b = JSON.parse(t); } catch (e) {}   // yarım gelen çıktı yedek sayılmaz
+				if (!b || b.kedistat_backup !== 1) return say('Yedek alınamadı', 'ks-bad');
 				const d = new Date(), p2 = x => (x < 10 ? '0' : '') + x;
 				const name = 'kedistat-yedek-' + d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate()) + '.json';
 				const a = document.createElement('a');
@@ -1337,7 +1362,9 @@ return view.extend({
 			const rd = new FileReader();
 			rd.onload = () => {
 				say('Geri yükleniyor…', '');
-				fs.write('/tmp/kedistat-restore.json', String(rd.result))
+				let b = null; try { b = JSON.parse(String(rd.result)); } catch (e) {}
+				if (!b || b.kedistat_backup !== 1) return say('Geçersiz yedek dosyası', 'ks-bad');
+				writeBig('/tmp/kedistat-restore.json', JSON.stringify(b))
 					.then(() => fs.exec(CLI, ['restore-file']))
 					.then(r => {
 						if ((r.stdout || '').trim() !== 'ok') return say('Geçersiz yedek dosyası', 'ks-bad');

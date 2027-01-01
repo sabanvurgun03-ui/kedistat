@@ -1,6 +1,7 @@
 'use strict';
 'require view';
 'require fs';
+'require rpc';
 'require ui';
 'require poll';
 'require dom';
@@ -20,6 +21,15 @@ function h(tag, attrs, children) {
 }
 
 const CLI = '/usr/bin/kedistat';
+/* Yedeği modeme parça parça yazar: uhttpd tek ubus isteğinde en çok 64 KB alır (uhttpd ubus.c UH_UBUS_MAX_POST_SIZE) */
+const fileWrite = rpc.declare({ object: 'file', method: 'write', params: ['path', 'data', 'append', 'mode'] });
+function writeBig(path, text) {
+	const t = text.replace(/[\u0080-\uffff]/g, c => '\\u' + ('000' + c.charCodeAt(0).toString(16)).slice(-4)), N = 24000;
+	let p = Promise.resolve();
+	for (let i = 0; i < t.length; i += N)
+		p = p.then(() => fileWrite(path, t.slice(i, i + N), i > 0, 384)).then(r => { if (typeof r === 'number' && r) throw new Error('write ' + r); });
+	return p;
+}
 function runJson(args) {
 	return fs.exec(CLI, args).then(r => { try { return JSON.parse(r.stdout || 'null'); } catch (e) { return null; } }).catch(() => null);
 }
@@ -674,7 +684,8 @@ return view.extend({
 			say('Yedek hazırlanıyor…', '');
 			fs.exec(CLI, ['save']).then(() => fs.exec(CLI, ['backup'])).then(r => {
 				const t = r.stdout || '';
-				if (t.indexOf('kedistat_backup') < 0) return say('Yedek alınamadı', 'ks-bad');
+				let b = null; try { b = JSON.parse(t); } catch (e) {}   // yarım gelen çıktı yedek sayılmaz
+				if (!b || b.kedistat_backup !== 1) return say('Yedek alınamadı', 'ks-bad');
 				const d = new Date(), p2 = x => (x < 10 ? '0' : '') + x;
 				const name = 'kedistat-yedek-' + d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate()) + '.json';
 				const a = document.createElement('a');
@@ -692,7 +703,9 @@ return view.extend({
 			const rd = new FileReader();
 			rd.onload = () => {
 				say('Geri yükleniyor…', '');
-				fs.write('/tmp/kedistat-restore.json', String(rd.result))
+				let b = null; try { b = JSON.parse(String(rd.result)); } catch (e) {}
+				if (!b || b.kedistat_backup !== 1) return say('Geçersiz yedek dosyası', 'ks-bad');
+				writeBig('/tmp/kedistat-restore.json', JSON.stringify(b))
 					.then(() => fs.exec(CLI, ['restore-file']))
 					.then(r => {
 						if ((r.stdout || '').trim() !== 'ok') return say('Geçersiz yedek dosyası', 'ks-bad');
