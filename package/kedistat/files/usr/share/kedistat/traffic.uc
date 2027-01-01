@@ -134,6 +134,8 @@ if (CMD == 'import') {
 	let k = readj(getenv('KS_IMPORT') ? src : (readj('/var/etc/kediray/traffic.json') ? '/var/etc/kediray/traffic.json' : src));
 	if (!k || (!k.days && !k.dev)) { print('kaynak yok\n'); exit(0); }
 	let s = load(), nd = 0, nv = 0;
+	// kullanıcı verileri sıfırladıysa güncelleme (kurulum betiği import çağırır) eski geçmişi geri getirmesin
+	if (s.reset) { print('veriler sıfırlanmış, aktarılmadı\n'); exit(0); }
 	let big = (a, b) => (a > b ? a : b);
 	for (let day, v in (k.days ?? {})) {
 		let r = n(v.vr) + n(v.dr), t = n(v.vt) + n(v.dt);
@@ -206,7 +208,19 @@ if (CMD == 'restorefile') {
 	print('ok\n');
 	exit(0);
 }
-if (CMD == 'reset') { fs.unlink(RAMF); fs.unlink(FLASHF); print('ok\n'); exit(0); }
+if (CMD == 'reset') {
+	// Tüm veriyi siler ve şimdiki sayaçları başlangıç kabul eder (sayaçlar modem açılışından beri birikir: başlangıç yazılmazsa
+	// o birikim sıfırlamadan hemen sonra bugüne eklenirdi). Ortamda sayaçlar gerekir. reset = sıfırlama anı.
+	let o = load(), c = fixc(cur(), o.last), cd = readdev();
+	let s = { days: {}, dev: {}, sess: { r: 0, t: 0 }, last: c, reset: c.t, saved: c.t };
+	s.days[dkey(c.t)] = { r: 0, t: 0 };
+	let keep = (ip, last) => { let e = o.dev[ip] ?? {}; s.dev[ip] = { days: {}, last: last, name: e.name ?? '', mac: e.mac ?? '', seen: c.t }; };
+	for (let ip, e in o.dev) if (e.last) keep(ip, e.last);
+	for (let ip, v in cd) keep(ip, { rx: n(v.rx), tx: n(v.tx) });
+	fs.mkdir(RUN); writej(RAMF, s); writej(FLASHF, s);
+	print('ok ' + c.t + '\n');
+	exit(0);
+}
 
 if (CMD == 'report') {
 	let s = load(), c = fixc(cur(), s.last), live = delta(s, c) ?? { r: 0, t: 0 };

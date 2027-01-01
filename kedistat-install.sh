@@ -99,6 +99,16 @@ traffic_env() { # sayaçları ortam değişkeni olarak ver
 traffic_sample() { # [save]
 	( dev_acct_sync; traffic_env; ucode "$SHARE/traffic.uc" sample "$@" >/dev/null 2>&1 )
 }
+traffic_reset() { # tüm trafik verisini siler; o anda çalışan örnekleme eski veriyi geri yazarsa yeniden dener
+	local i r
+	for i in 1 2 3; do
+		r=$( traffic_env; ucode "$SHARE/traffic.uc" reset 2>/dev/null )
+		case "$r" in "ok "*) ;; *) continue ;; esac
+		sleep 1
+		grep -q "\"reset\": *${r#ok }[^0-9]" "$RUN/traffic.json" 2>/dev/null && { echo ok; return 0; }
+	done
+	echo "sıfırlanamadı"; return 1
+}
 cmd_stats() { ( traffic_env; ucode "$SHARE/traffic.uc" report ); }
 
 ks_version() { cat "$SHARE/version" 2>/dev/null || echo "?"; }
@@ -252,7 +262,8 @@ cmd_uninstall() {
 case "$1" in
 	stats|"") cmd_stats ;;
 	sample) traffic_sample "$2" ;;
-	save|restore|reset|import|backup) ucode "$SHARE/traffic.uc" "$1" ;;
+	reset) traffic_reset ;;
+	save|restore|import|backup) ucode "$SHARE/traffic.uc" "$1" ;;
 	restore-file) ( traffic_env; ucode "$SHARE/traffic.uc" restorefile "${2:-/tmp/kedistat-restore.json}" ) ;;
 	version) echo "KediStat $(ks_version)" ;;
 	repostats) shift; cmd_repostats "$@" ;;
@@ -421,6 +432,8 @@ if (CMD == 'import') {
 	let k = readj(getenv('KS_IMPORT') ? src : (readj('/var/etc/kediray/traffic.json') ? '/var/etc/kediray/traffic.json' : src));
 	if (!k || (!k.days && !k.dev)) { print('kaynak yok\n'); exit(0); }
 	let s = load(), nd = 0, nv = 0;
+	// kullanıcı verileri sıfırladıysa güncelleme (kurulum betiği import çağırır) eski geçmişi geri getirmesin
+	if (s.reset) { print('veriler sıfırlanmış, aktarılmadı\n'); exit(0); }
 	let big = (a, b) => (a > b ? a : b);
 	for (let day, v in (k.days ?? {})) {
 		let r = n(v.vr) + n(v.dr), t = n(v.vt) + n(v.dt);
@@ -493,7 +506,19 @@ if (CMD == 'restorefile') {
 	print('ok\n');
 	exit(0);
 }
-if (CMD == 'reset') { fs.unlink(RAMF); fs.unlink(FLASHF); print('ok\n'); exit(0); }
+if (CMD == 'reset') {
+	// Tüm veriyi siler ve şimdiki sayaçları başlangıç kabul eder (sayaçlar modem açılışından beri birikir: başlangıç yazılmazsa
+	// o birikim sıfırlamadan hemen sonra bugüne eklenirdi). Ortamda sayaçlar gerekir. reset = sıfırlama anı.
+	let o = load(), c = fixc(cur(), o.last), cd = readdev();
+	let s = { days: {}, dev: {}, sess: { r: 0, t: 0 }, last: c, reset: c.t, saved: c.t };
+	s.days[dkey(c.t)] = { r: 0, t: 0 };
+	let keep = (ip, last) => { let e = o.dev[ip] ?? {}; s.dev[ip] = { days: {}, last: last, name: e.name ?? '', mac: e.mac ?? '', seen: c.t }; };
+	for (let ip, e in o.dev) if (e.last) keep(ip, e.last);
+	for (let ip, v in cd) keep(ip, { rx: n(v.rx), tx: n(v.tx) });
+	fs.mkdir(RUN); writej(RAMF, s); writej(FLASHF, s);
+	print('ok ' + c.t + '\n');
+	exit(0);
+}
 
 if (CMD == 'report') {
 	let s = load(), c = fixc(cur(), s.last), live = delta(s, c) ?? { r: 0, t: 0 };
@@ -1541,6 +1566,30 @@ return view.extend({
 		]);
 	},
 
+	/* Verileri sıfırla: iki ayrı onay; ikinci onayın düğmesi kısa süre kilitli ki çift dokunuşla geçilmesin */
+	askReset() {
+		const step2 = () => {
+			const yes = h('button', { 'class': 'btn cbi-button cbi-button-negative', 'disabled': '', 'click': () => {
+				ui.showModal(null, [h('p', { 'class': 'spinning' }, 'Sıfırlanıyor…')]);
+				fs.exec(CLI, ['reset']).then(r => {
+					if ((r.stdout || '').trim() !== 'ok') throw new Error('reset');
+					try { localStorage.removeItem(LIVE_KEY); } catch (e) {}
+					location.reload();
+				}).catch(() => { ui.hideModal(); ui.addNotification(null, h('p', 'Veriler sıfırlanamadı.'), 'error'); });
+			} }, 'Evet, hepsini sil');
+			ui.showModal('Son onay', [
+				h('p', {}, 'Emin misin? Silinen veriler geri getirilemez.'),
+				h('div', { 'class': 'right' }, [h('button', { 'class': 'btn cbi-button', 'click': ui.hideModal }, 'Vazgeç'), ' ', yes])
+			]);
+			setTimeout(() => { yes.disabled = false; }, 1500);
+		};
+		ui.showModal('Verileri sıfırla', [
+			h('p', {}, 'Bugün, dün, hafta, ay, son 1 yıl, toplam ve cihaz verilerinin hepsi silinecek; sayım şimdi sıfırdan başlar. Saklamak istersen önce sayfanın altındaki Yedekleme kutusundan yedek indir.'),
+			h('div', { 'class': 'right' }, [h('button', { 'class': 'btn cbi-button', 'click': ui.hideModal }, 'Vazgeç'), ' ',
+				h('button', { 'class': 'btn cbi-button cbi-button-negative', 'click': step2 }, 'Devam et')])
+		]);
+	},
+
 	renderTraffic(s) {
 		if (!s || !s.counters || !s.today) { this.card(this.elTraffic, 'traffic', 'Trafik', h('div', { 'class': 'kr-sub' }, 'Henüz veri yok; sayaçlar başladıktan 1-2 dakika sonra dolar.')); this.trafficBuilt = false; return; }
 		const r = this.trafficLive(s);
@@ -1586,7 +1635,8 @@ return view.extend({
 			this.card(this.elTraffic, 'traffic', 'Trafik', [
 				this.elTools,
 				this.elSecs,
-				h('div', { 'class': 'kr-sub', 'style': 'margin-top:8px' }, 'Sayaçlar modem yeniden başlasa da saklanır (her saat flash\'a yazılır). İndirme = modeme/cihaza gelen, yükleme = giden.')
+				h('div', { 'class': 'kr-sub', 'style': 'margin-top:8px' }, 'Sayaçlar modem yeniden başlasa da saklanır (her saat flash\'a yazılır). İndirme = modeme/cihaza gelen, yükleme = giden.'),
+				h('div', { 'style': 'margin-top:12px' }, [h('button', { 'class': 'btn cbi-button cbi-button-negative', 'click': ev => { ev.preventDefault(); this.askReset(); } }, 'Verileri sıfırla')])
 			]);
 			this.trafficBuilt = true;
 			this.layout();

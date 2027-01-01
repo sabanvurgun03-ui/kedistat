@@ -78,6 +78,16 @@ traffic_env() { # sayaçları ortam değişkeni olarak ver
 traffic_sample() { # [save]
 	( dev_acct_sync; traffic_env; ucode "$SHARE/traffic.uc" sample "$@" >/dev/null 2>&1 )
 }
+traffic_reset() { # tüm trafik verisini siler; o anda çalışan örnekleme eski veriyi geri yazarsa yeniden dener
+	local i r
+	for i in 1 2 3; do
+		r=$( traffic_env; ucode "$SHARE/traffic.uc" reset 2>/dev/null )
+		case "$r" in "ok "*) ;; *) continue ;; esac
+		sleep 1
+		grep -q "\"reset\": *${r#ok }[^0-9]" "$RUN/traffic.json" 2>/dev/null && { echo ok; return 0; }
+	done
+	echo "sıfırlanamadı"; return 1
+}
 cmd_stats() { ( traffic_env; ucode "$SHARE/traffic.uc" report ); }
 
 ks_version() { cat "$SHARE/version" 2>/dev/null || echo "?"; }
@@ -231,7 +241,8 @@ cmd_uninstall() {
 case "$1" in
 	stats|"") cmd_stats ;;
 	sample) traffic_sample "$2" ;;
-	save|restore|reset|import|backup) ucode "$SHARE/traffic.uc" "$1" ;;
+	reset) traffic_reset ;;
+	save|restore|import|backup) ucode "$SHARE/traffic.uc" "$1" ;;
 	restore-file) ( traffic_env; ucode "$SHARE/traffic.uc" restorefile "${2:-/tmp/kedistat-restore.json}" ) ;;
 	version) echo "KediStat $(ks_version)" ;;
 	repostats) shift; cmd_repostats "$@" ;;

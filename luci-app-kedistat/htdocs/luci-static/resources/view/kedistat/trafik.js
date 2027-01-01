@@ -921,6 +921,30 @@ return view.extend({
 		]);
 	},
 
+	/* Verileri sıfırla: iki ayrı onay; ikinci onayın düğmesi kısa süre kilitli ki çift dokunuşla geçilmesin */
+	askReset() {
+		const step2 = () => {
+			const yes = h('button', { 'class': 'btn cbi-button cbi-button-negative', 'disabled': '', 'click': () => {
+				ui.showModal(null, [h('p', { 'class': 'spinning' }, 'Sıfırlanıyor…')]);
+				fs.exec(CLI, ['reset']).then(r => {
+					if ((r.stdout || '').trim() !== 'ok') throw new Error('reset');
+					try { localStorage.removeItem(LIVE_KEY); } catch (e) {}
+					location.reload();
+				}).catch(() => { ui.hideModal(); ui.addNotification(null, h('p', 'Veriler sıfırlanamadı.'), 'error'); });
+			} }, 'Evet, hepsini sil');
+			ui.showModal('Son onay', [
+				h('p', {}, 'Emin misin? Silinen veriler geri getirilemez.'),
+				h('div', { 'class': 'right' }, [h('button', { 'class': 'btn cbi-button', 'click': ui.hideModal }, 'Vazgeç'), ' ', yes])
+			]);
+			setTimeout(() => { yes.disabled = false; }, 1500);
+		};
+		ui.showModal('Verileri sıfırla', [
+			h('p', {}, 'Bugün, dün, hafta, ay, son 1 yıl, toplam ve cihaz verilerinin hepsi silinecek; sayım şimdi sıfırdan başlar. Saklamak istersen önce sayfanın altındaki Yedekleme kutusundan yedek indir.'),
+			h('div', { 'class': 'right' }, [h('button', { 'class': 'btn cbi-button', 'click': ui.hideModal }, 'Vazgeç'), ' ',
+				h('button', { 'class': 'btn cbi-button cbi-button-negative', 'click': step2 }, 'Devam et')])
+		]);
+	},
+
 	renderTraffic(s) {
 		if (!s || !s.counters || !s.today) { this.card(this.elTraffic, 'traffic', 'Trafik', h('div', { 'class': 'kr-sub' }, 'Henüz veri yok; sayaçlar başladıktan 1-2 dakika sonra dolar.')); this.trafficBuilt = false; return; }
 		const r = this.trafficLive(s);
@@ -966,7 +990,8 @@ return view.extend({
 			this.card(this.elTraffic, 'traffic', 'Trafik', [
 				this.elTools,
 				this.elSecs,
-				h('div', { 'class': 'kr-sub', 'style': 'margin-top:8px' }, 'Sayaçlar modem yeniden başlasa da saklanır (her saat flash\'a yazılır). İndirme = modeme/cihaza gelen, yükleme = giden.')
+				h('div', { 'class': 'kr-sub', 'style': 'margin-top:8px' }, 'Sayaçlar modem yeniden başlasa da saklanır (her saat flash\'a yazılır). İndirme = modeme/cihaza gelen, yükleme = giden.'),
+				h('div', { 'style': 'margin-top:12px' }, [h('button', { 'class': 'btn cbi-button cbi-button-negative', 'click': ev => { ev.preventDefault(); this.askReset(); } }, 'Verileri sıfırla')])
 			]);
 			this.trafficBuilt = true;
 			this.layout();
