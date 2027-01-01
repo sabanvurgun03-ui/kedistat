@@ -6,4 +6,5 @@ OpenWrt için sade trafik sayacı (LuCI + ucode + shell). Repo: sabanvurgun03-ui
 - Sürüm 1.0.1'de kalır; küçük değişiklikler modeme commit kimliğiyle (`rev`) ulaşır.
 
 ## Yapılanlar (yeniden eskiye)
+- 2027-01-01: "GitHub'a ulaşılamadı" (kullanıcı ekran görüntüsü): GitHub istekleri yalnız doğrudan hattan gidiyordu. `ghcurl`: KediRay kuruluysa önce onun SOCKS girişi (yalnız indirme yolu), sonra doğrudan. Başarısız denetim artık saklanmaz. Sahte SOCKS ile denendi; sebep ve düzeltme modemde doğrulanmadı.
 - 2027-01-01: "Toplam" bölümüne **Son 1 yıl** kutusu (`traffic.uc` report → `year {r,t,from,full}`); günlük kova 100 → 400 gün. Sahte veride ve Chromium'da denendi; modemde doğrulanmadı.

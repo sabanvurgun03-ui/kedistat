@@ -104,9 +104,19 @@ cmd_stats() { ( traffic_env; ucode "$SHARE/traffic.uc" report ); }
 ks_version() { cat "$SHARE/version" 2>/dev/null || echo "?"; }
 
 # ---------- güncelleme: GitHub'daki son kurulum betiğini indirip çalıştırır ----------
+# Modemin doğrudan GitHub çıkışı bazı hatlarda askıda kalıyor; KediRay kuruluysa önce onun yerel SOCKS girişi denenir, olmazsa doğrudan hat.
+# LuCI komutu 20 sn bekler: bağlantı kurma süresi bu yüzden kısa.
+ghcurl() { # <zaman aşımı> <curl seçenekleri ve url>
+	local t="$1" sp; shift
+	if [ -x /usr/bin/kediray ]; then
+		sp=$(uci -q get kediray.main.socks_port)
+		curl -fsSL --noproxy '' --connect-timeout 5 -m "$t" -A kedistat -x "socks5h://127.0.0.1:${sp:-10808}" "$@" 2>/dev/null && return 0
+	fi
+	curl -fsSL --connect-timeout 5 -m "$t" -A kedistat "$@" 2>/dev/null
+}
 ufetch() { # <url> <hedef> [zaman aşımı]
 	local u="$1" o="$2" t="${3:-20}"
-	if command -v curl >/dev/null 2>&1; then curl -fsSL -m "$t" -o "$o" "$u" 2>/dev/null && [ -s "$o" ] && return 0; fi
+	if command -v curl >/dev/null 2>&1; then ghcurl "$t" -o "$o" "$u" && [ -s "$o" ]; return; fi
 	command -v wget >/dev/null 2>&1 && wget -q -T "$t" -O "$o" "$u" 2>/dev/null && [ -s "$o" ]
 }
 UPD_REV=/usr/share/kedistat/rev      # kurulu kodun GitHub commit kimliği (sürüm aynı kalsa da küçük değişiklikler yakalanır)
@@ -115,15 +125,15 @@ UPD_LOG=/tmp/kedistat-upd.log
 UPD_AUTO=/etc/kedistat.auto          # içinde 1 varsa yeni sürüm otomatik kurulur
 ks_sha() { # depodaki main dalının son commit kimliği (API; sınırlıysa atom akışı); olmazsa hata
 	local r="${KS_REPO:-$REPO_DEF}" out
-	out=$(curl -fsSL -m 8 -A "kedistat" -H 'Accept: application/vnd.github.sha' "https://api.github.com/repos/$r/commits/main" 2>/dev/null)
-	echo "$out" | grep -Eq '^[0-9a-f]{40}$' || out=$(curl -fsSL -m 8 -A "kedistat" "https://github.com/$r/commits/main.atom" 2>/dev/null | sed -n 's#.*Grit::Commit/\([0-9a-f]\{40\}\).*#\1#p' | head -1)
+	out=$(ghcurl 5 -H 'Accept: application/vnd.github.sha' "https://api.github.com/repos/$r/commits/main")
+	echo "$out" | grep -Eq '^[0-9a-f]{40}$' || out=$(ghcurl 5 "https://github.com/$r/commits/main.atom" | sed -n 's#.*Grit::Commit/\([0-9a-f]\{40\}\).*#\1#p' | head -1)
 	echo "$out" | grep -Eq '^[0-9a-f]{40}$' || return 1
 	echo "$out"
 }
 upd_check() { # <json|text>
 	local base="https://raw.githubusercontent.com/${KS_REPO:-$REPO_DEF}/main" t="/tmp/kedistat-update.$$" cur latest head inst fresh=false newer=false rn=false
 	cur=$(ks_version)
-	if ! ufetch "$base/VERSION?t=$(date +%s)" "$t.v" 10; then
+	if ! ufetch "$base/VERSION?t=$(date +%s)" "$t.v" 7; then
 		rm -f "$t.v"
 		[ "$1" = json ] && echo '{"ok":false,"cur":"'"$cur"'"}' || echo "GitHub'a ulaşılamadı: $base"
 		return 1
@@ -151,7 +161,11 @@ upd_install() {
 }
 cmd_update() { # check [--json] | install | bg | status | cached | auto | auto-set 0|1 | auto-get | rev
 	case "$1" in
-		check) if [ "$2" = "--json" ]; then upd_check json | tee "$UPD_LAST"; else upd_check text; fi ;;
+		check) if [ "$2" = "--json" ]; then
+				upd_check json > "$UPD_LAST.$$"; cat "$UPD_LAST.$$"
+				# başarısız sonuç saklanmaz: sayfa her açılışta eski hatayı göstermesin
+				if grep -q '"ok":true' "$UPD_LAST.$$"; then mv "$UPD_LAST.$$" "$UPD_LAST"; else rm -f "$UPD_LAST.$$" "$UPD_LAST"; fi
+			else upd_check text; fi ;;
 		cached) cat "$UPD_LAST" 2>/dev/null ;;
 		bg) rm -f "$UPD_LOG"
 			( "$0" update install >"$UPD_LOG" 2>&1 </dev/null; echo "__BITTI__ $?" >>"$UPD_LOG" ) >/dev/null 2>&1 &
@@ -179,7 +193,7 @@ cmd_update() { # check [--json] | install | bg | status | cached | auto | auto-s
 GHS_CACHE=/tmp/kedistat.ghstats    # "epoch|yıldız|indirme|release sayısı|depo"
 GHS_TTL=3600
 GHS_ASSET="kedistat-install.sh"
-ghget() { curl -fsSL -m 6 -A "kedistat" "$1" 2>/dev/null; }
+ghget() { ghcurl 6 "$1"; }
 ghs_out() { # epoch yıldız indirme release depo stale(true|false) json(0|1)
 	if [ "$7" = 1 ]; then
 		printf '{"ok":true,"stars":%s,"downloads":%s,"releases":%s,"repo":"%s","ts":%s,"stale":%s}\n' "$2" "$3" "$4" "$5" "$1" "$6"
