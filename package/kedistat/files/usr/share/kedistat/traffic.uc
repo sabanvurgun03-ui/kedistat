@@ -100,9 +100,9 @@ if (CMD == 'sample') {
 	if (x) add(s.sess, x);
 	s.last = c;
 	devsample(s, c);
-	// 100 günden eski günlük kovaları ay toplamına (s.months) katıp at: aylık görünüm ve genel toplam kaybolmaz
+	// 400 günden eski günlük kovaları ("Son 1 yıl" gün gün hesaplanır) ay toplamına (s.months) katıp at: aylık görünüm ve genel toplam kaybolmaz
 	let ks = sort(keys(s.days));
-	while (length(ks) > 100) {
+	while (length(ks) > 400) {
 		let k = shift(ks), mk = substr(k, 0, 7);
 		s.months ??= {};
 		s.months[mk] ??= {};
@@ -157,9 +157,9 @@ if (CMD == 'import') {
 		if (v.mac && !e.mac) e.mac = v.mac;
 		e.seen ??= v.seen; e.active ??= v.active;
 	}
-	// 100 günden eski günleri aya katla (örnekleme ile aynı kural)
+	// 400 günden eski günleri aya katla (örnekleme ile aynı kural)
 	let ks = sort(keys(s.days));
-	while (length(ks) > 100) { let d0 = shift(ks), mk = substr(d0, 0, 7); s.months ??= {}; s.months[mk] ??= {}; add(s.months[mk], bk(s.days[d0])); delete s.days[d0]; }
+	while (length(ks) > 400) { let d0 = shift(ks), mk = substr(d0, 0, 7); s.months ??= {}; s.months[mk] ??= {}; add(s.months[mk], bk(s.days[d0])); delete s.days[d0]; }
 	s.imported = time();
 	fs.mkdir(RUN); writej(RAMF, s); writej(FLASHF, s);
 	print('içe aktarıldı: ' + nd + ' gün, ' + nv + ' cihaz günü\n');
@@ -214,7 +214,7 @@ if (CMD == 'report') {
 	let sum = (from) => {
 		let t = { r: 0, t: 0 };
 		for (let k, v in s.days) if (k >= from && k <= today) add(t, bk(v));
-		if (from == '0000-00-00')   // genel toplam: 100 günden eski, aylara katılmış kısım da dahil
+		if (from == '0000-00-00')   // genel toplam: 400 günden eski, aylara katılmış kısım da dahil
 			for (let mk, mv in (s.months ?? {})) add(t, bk(mv));
 		add(t, live);   // son örneklemeden bu yana (henüz kovaya yazılmamış) kısım
 		return t;
@@ -233,6 +233,15 @@ if (CMD == 'report') {
 		push(hist, { day: k, ...v });
 	}
 	let first = sort(keys(s.days))[0];
+	// son 1 yıl: bugün dahil son 12 ay. Eski sürümün aya çevirdiği günler yalnız tamamı pencerenin içindeki aylarda sayılır.
+	// from = sayılan ilk gün, full = kayıt pencerenin başını kapsıyor
+	let yfrom = dkey(timelocal({ year: lt.year - 1, mon: lt.mon, mday: lt.mday + 1, hour: 12, min: 0, sec: 0, isdst: -1 }));
+	let year = { r: 0, t: 0 }, ystart = today;
+	for (let k, v in s.days) if (k >= yfrom && k <= today) { add(year, bk(v)); if (k < ystart) ystart = k; }
+	for (let mk, mv in (s.months ?? {})) if (mk + '-01' >= yfrom && mk + '-01' <= today) { add(year, bk(mv)); if (mk + '-01' < ystart) ystart = mk + '-01'; }
+	let yfull = ystart <= yfrom;
+	for (let k in keys(s.days)) if (k <= yfrom) yfull = true;
+	add(year, live);
 	// aylık görünüm: son 12 ay; nd = o ayda geçen gün sayısı (ortalama için)
 	let ym = sprintf('%04d-%02d', lt.year, lt.mon);
 	let dim = (y, m) => (m == 2 ? ((y % 4 == 0 && (y % 100 != 0 || y % 400 == 0)) ? 29 : 28) : [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][m - 1]);
@@ -309,7 +318,7 @@ if (CMD == 'report') {
 
 	print(sprintf('%J\n', {
 		t: c.t, counters: c, today: t_today, yesterday: bk(s.days[yest]), week: sum(week), month: sum(month),
-		total: sum('0000-00-00'), since: first, days: hist, months: months, devices: devs, others: others,
+		total: sum('0000-00-00'), since: first, year: { ...year, from: ystart, full: yfull }, days: hist, months: months, devices: devs, others: others,
 		session: sess, uptime: upt
 	}));
 	exit(0);

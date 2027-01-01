@@ -350,7 +350,7 @@ return view.extend({
 	liveRate: null,
 	/* Düzen: hangi bölüm görünsün, hangi sırada, hangi dönem kartları. Tarayıcıda saklanır. */
 	secTitles: { live: 'Şu an', periods: 'Toplam', devs: 'Cihaz bazında trafik', chart: 'Ortalama' },
-	rowTitles: { today: 'Bugün', yesterday: 'Dün', week: 'Bu hafta', month: 'Bu ay', total: 'Toplam' },
+	rowTitles: { today: 'Bugün', yesterday: 'Dün', week: 'Bu hafta', month: 'Bu ay', year: 'Son 1 yıl', total: 'Toplam' },
 	loadLayout() {
 		const def = { order: ['live', 'periods', 'devs', 'chart'], hide: {}, hideRows: {} };
 		try {
@@ -820,10 +820,10 @@ return view.extend({
 		lb.up.textContent = s.uptime > 0 ? fmtDur(s.uptime) : '—';
 	},
 
-	/* Dönem kutuları (Bugün/Dün/Bu hafta/Bu ay/Toplam) + dönem karşılaştırması */
+	/* Dönem kutuları (Bugün/Dün/Bu hafta/Bu ay/Son 1 yıl/Toplam) + dönem karşılaştırması */
 	renderPeriods(s) {
 		const hr = (this.layoutCfg && this.layoutCfg.hideRows) || {};
-		const rows = [['today', 'Bugün', s.today], ['yesterday', 'Dün', s.yesterday], ['week', 'Bu hafta', s.week], ['month', 'Bu ay', s.month], ['total', 'Toplam', s.total]].filter(r => !hr[r[0]]);
+		const rows = [['today', 'Bugün', s.today], ['yesterday', 'Dün', s.yesterday], ['week', 'Bu hafta', s.week], ['month', 'Bu ay', s.month], ...(s.year ? [['year', 'Son 1 yıl', s.year]] : []), ['total', 'Toplam', s.total]].filter(r => !hr[r[0]]);
 		// Karşılaştırma (son 30 günlük kovalardan): bugün→dün, dün→önceki gün, bu hafta→geçen hafta aynı süre
 		const dd = s.days || [], tot = x => x.r + x.t, nd = dd.length;
 		const sumD = (i, j) => { let t = 0; for (let k = Math.max(0, i); k <= j && k < nd; k++) t += tot(dd[k]); return t; };
@@ -847,6 +847,8 @@ return view.extend({
 				h('div', { 'class': 'krl-sub', 'style': 'margin-top:0' }, [h('i', { 'class': M.cb }), M.b + ' ' + fmtBytes(ul)]),
 				h('div', { 'class': 'krl-bar' }, [h('span', { 'class': M.ca, 'style': 'width:' + (all > 0 ? pv : 0) + '%' }), h('span', { 'class': M.cb, 'style': 'width:' + (all > 0 ? 100 - pv : 0) + '%' })]),
 				(() => {
+					// Kayıt bir yıldan yeniyse hangi günden beri sayıldığı yazar
+					if (key === 'year' && !b.full && b.from) return h('div', { 'class': 'krl-sub krl-cmp' }, [h('span', {}, 'Kayıt başlangıcı'), ' ' + b.from.split('-').reverse().join('.')]);
 					const nt = notes[key];
 					if (!nt) return '';
 					if (nt.d === 0) return h('div', { 'class': 'krl-sub krl-cmp' }, nt.t);

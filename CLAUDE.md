@@ -1,0 +1,9 @@
+# KediStat — proje notları
+
+OpenWrt için sade trafik sayacı (LuCI + ucode + shell). Repo: sabanvurgun03-ui/kedistat. KediRay'in Trafik sayfasının VPN'siz kardeşi: orada yapılan değişiklik buraya da uygulanır, VPN'e özel özellik eklenmez.
+
+- Derleme: `python3 tools/build.py` (kedistat-install.sh ve sha256sums üretir).
+- Sürüm 1.0.1'de kalır; küçük değişiklikler modeme commit kimliğiyle (`rev`) ulaşır.
+
+## Yapılanlar (yeniden eskiye)
+- 2027-01-01: "Toplam" bölümüne **Son 1 yıl** kutusu (`traffic.uc` report → `year {r,t,from,full}`); günlük kova 100 → 400 gün. Sahte veride ve Chromium'da denendi; modemde doğrulanmadı.
